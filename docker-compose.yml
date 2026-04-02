@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  # ============================================
+  # INFRASTRUCTURE
+  # ============================================
+  
+  shopflow-postgres:
+    image: postgres:16-alpine
+    container_name: shopflow-postgres
+    environment:
+      POSTGRES_USER: shopflow
+      POSTGRES_PASSWORD: shopflow_dev_2024
+      POSTGRES_MULTIPLE_DATABASES: identity_db,catalog_db,order_db,payment_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh
+    networks:
+      - shopflow-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  shopflow-redis:
+    image: redis:7-alpine
+    container_name: shopflow-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - shopflow-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  shopflow-rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: shopflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: shopflow
+      RABBITMQ_DEFAULT_PASS: shopflow_dev_2024
+    ports:
+      - "5672:5672"
+      - "15672:15672"  # Management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - shopflow-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # SERVICES
+  # ============================================
+
+  shopflow-identity:
+    build:
+      context: .
+      dockerfile: src/Services/Identity/ShopFlow.Identity.Api/Dockerfile
+    container_name: shopflow-identity
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Host=shopflow-postgres;Port=5432;Database=identity_db;Username=shopflow;Password=shopflow_dev_2024
+      - JwtSettings__Secret=ShopFlowSuperSecretKeyDev2024!MustBeAtLeast32Chars
+      - JwtSettings__Issuer=shopflow-identity
+      - JwtSettings__Audience=shopflow
+      - JwtSettings__ExpirationInMinutes=60
+      - RabbitMq__Host=shopflow-rabbitmq
+      - RabbitMq__Username=shopflow
+      - RabbitMq__Password=shopflow_dev_2024
+    ports:
+      - "5100:8080"
+    depends_on:
+      shopflow-postgres:
+        condition: service_healthy
+      shopflow-rabbitmq:
+        condition: service_healthy
+    networks:
+      - shopflow-network
+
+  # shopflow-catalog:
+  # shopflow-cart:
+  # shopflow-order:
+  # shopflow-payment:
+  # shopflow-notification:
+  # shopflow-gateway:
+  # shopflow-web:
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+
+networks:
+  shopflow-network:
+    driver: bridge
